@@ -42,13 +42,15 @@ class LinkedInCollector(Collector):
         "Switzerland",
     ]
 
-    def __init__(self, queries=None, locations=None, work_types=None, max_pages_per_combo=1, delay_sec=0.5):
+    def __init__(self, queries=None, locations=None, work_types=None, max_pages_per_combo=1, delay_sec=0.5, experience_levels=None):
         self.queries = queries or self.DEFAULT_QUERIES
         self.locations = locations or self.DEFAULT_LOCATIONS
         # 1: On-site, 2: Remote, 3: Hybrid. If None, fetch all
         self.work_types = work_types if work_types is not None else [None]
         self.max_pages_per_combo = max_pages_per_combo
         self.delay_sec = delay_sec
+        # LinkedIn f_E: 1=Internship, 2=Entry level, 3=Associate, 4=Mid-Senior
+        self.experience_levels = experience_levels
         self.headers = {
             "User-Agent": (
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -76,6 +78,8 @@ class LinkedInCollector(Collector):
                         }
                         if wt is not None:
                             params["f_WT"] = str(wt)
+                        if self.experience_levels:
+                            params["f_E"] = ",".join(str(x) for x in self.experience_levels)
 
                         url = f"{self.BASE_URL}?{urllib.parse.urlencode(params)}"
                         try:
@@ -156,3 +160,20 @@ class LinkedInCollector(Collector):
 
         log.info("LinkedInCollector gathered %d unique 24h jobs", len(jobs))
         return jobs
+
+    def fetch_description(self, external_id: str) -> str:
+        """Fetch the full job description from LinkedIn's public guest jobPosting endpoint."""
+        if not external_id:
+            return ""
+        url = f"https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{external_id}"
+        try:
+            r = requests.get(url, headers=self.headers, timeout=10)
+            if r.status_code != 200:
+                return ""
+            soup = BeautifulSoup(r.text, "html.parser")
+            desc_el = soup.find("div", class_="show-more-less-html__markup") or soup.find("div", class_="description__text")
+            if desc_el:
+                return desc_el.get_text(" ", strip=True)
+        except Exception as e:
+            log.debug("LinkedIn detail fetch failed for %s: %s", external_id, e)
+        return ""

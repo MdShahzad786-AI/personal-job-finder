@@ -23,10 +23,11 @@ class IndeedCollector(Collector):
         "Remote",
     ]
 
-    def __init__(self, queries=None, locations=None, delay_sec=1.0):
+    def __init__(self, queries=None, locations=None, delay_sec=1.0, entry_level_only=False):
         self.queries = queries or self.DEFAULT_QUERIES
         self.locations = locations or self.DEFAULT_LOCATIONS
         self.delay_sec = delay_sec
+        self.entry_level_only = entry_level_only
 
     def collect(self):
         jobs = []
@@ -45,6 +46,8 @@ class IndeedCollector(Collector):
                     "l": loc,
                     "fromage": "1",  # past 24 hours
                 }
+                if self.entry_level_only:
+                    params["explvl"] = "ENTRY_LEVEL"
                 loc_l = loc.lower()
                 if any(x in loc_l for x in ("uae", "dubai", "abu dhabi", "sharjah", "emirates")):
                     base_domain = "https://ae.indeed.com"
@@ -123,3 +126,21 @@ class IndeedCollector(Collector):
 
         log.info("IndeedCollector gathered %d unique 24h jobs", len(jobs))
         return jobs
+
+    def fetch_description(self, job_url: str) -> str:
+        """Fetch full job description from Indeed viewjob page."""
+        if not job_url:
+            return ""
+        try:
+            import primp
+            client = primp.Client(impersonate="chrome")
+            r = client.get(job_url)
+            if r.status_code != 200:
+                return ""
+            soup = BeautifulSoup(r.text, "html.parser")
+            desc_el = soup.find("div", id="jobDescriptionText") or soup.find("div", class_="jobsearch-jobDescriptionText")
+            if desc_el:
+                return desc_el.get_text(" ", strip=True)
+        except Exception as e:
+            log.debug("Indeed detail fetch failed for %s: %s", job_url, e)
+        return ""

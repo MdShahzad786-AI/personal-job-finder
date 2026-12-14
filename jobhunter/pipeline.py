@@ -24,12 +24,22 @@ from .collectors.weworkremotely import WeWorkRemotelyCollector
 log = logging.getLogger(__name__)
 
 
-def build_collectors(cfg, custom_queries=None, custom_locations=None):
+def build_collectors(cfg, custom_queries=None, custom_locations=None, cand_exp=None):
     s = cfg['sources']
     out = []
     
     queries = list(custom_queries) if custom_queries else None
     locations = list(custom_locations) if custom_locations else None
+
+    exp_levels = None
+    entry_only = False
+    if cand_exp is not None:
+        exp_val = float(cand_exp)
+        if exp_val <= 1.0:
+            exp_levels = [1, 2]
+            entry_only = True
+        elif exp_val <= 2.0:
+            exp_levels = [1, 2, 3]
 
     if s.get('linkedin', {}).get('enabled', True):
         lk = s.get('linkedin', {})
@@ -38,14 +48,16 @@ def build_collectors(cfg, custom_queries=None, custom_locations=None):
             locations=locations or lk.get('locations'),
             work_types=lk.get('work_types'),
             max_pages_per_combo=lk.get('max_pages_per_combo', 1),
-            delay_sec=lk.get('delay_sec', 0.5)
+            delay_sec=lk.get('delay_sec', 0.5),
+            experience_levels=exp_levels,
         ))
     if s.get('indeed', {}).get('enabled', True):
         ind = s.get('indeed', {})
         out.append(IndeedCollector(
             queries=queries or ind.get('queries'),
             locations=locations or ind.get('locations'),
-            delay_sec=ind.get('delay_sec', 0.8)
+            delay_sec=ind.get('delay_sec', 0.8),
+            entry_level_only=entry_only,
         ))
     if s.get('bayt', {}).get('enabled', True):
         out.append(BaytCollector())
@@ -154,7 +166,9 @@ def run_pipeline(
     locations = list(custom_locations) if custom_locations else None
 
     _emit('source_discovery', target_roles=target_roles, locations=locations)
-    collectors = build_collectors(cfg, custom_queries=target_roles, custom_locations=locations)
+    collectors = build_collectors(cfg, custom_queries=target_roles, custom_locations=locations, cand_exp=cand_exp)
+    linkedin_col = next((c for c in collectors if isinstance(c, LinkedInCollector)), None)
+    indeed_col = next((c for c in collectors if isinstance(c, IndeedCollector)), None)
     total_collectors = len(collectors)
     _emit('collecting_start', total_sources=total_collectors)
 
@@ -187,16 +201,26 @@ def run_pipeline(
             continue
         stats['freshness_passed'] += 1
 
-        if not experience_allowed(job, max_exp):
-            continue
-        stats['experience_passed'] += 1
-
         if not location_allowed(job, cfg, custom_locations=locations):
             continue
         stats['location_passed'] += 1
 
         if not _work_mode_matches(job, work_preferences):
             continue
+
+        # Hydrate stub descriptions from LinkedIn / Indeed so experience requirements are accurately checked
+        if len(job.description or '') < 160:
+            full_desc = ''
+            if job.source == 'linkedin' and linkedin_col is not None:
+                full_desc = linkedin_col.fetch_description(job.external_id)
+            elif job.source == 'indeed' and indeed_col is not None:
+                full_desc = indeed_col.fetch_description(job.url)
+            if full_desc:
+                job.description = full_desc
+
+        if not experience_allowed(job, max_exp):
+            continue
+        stats['experience_passed'] += 1
 
         job.canonical_url = canonicalize_url(job.url)
         matched_jobs.append(job)
