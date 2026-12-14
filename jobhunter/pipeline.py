@@ -2,7 +2,7 @@ import logging
 from .config import load_config, load_candidate, database_path
 from .db import init_db, upsert_job, get_unemailed_jobs, mark_emailed, record_collection_run, record_email_run, cleanup_old_jobs
 from .normalize import fingerprint, canonicalize_url
-from .filters import is_fresh, title_allowed, experience_allowed, location_allowed
+from .filters import is_fresh, title_allowed, experience_allowed, location_allowed, max_allowed_experience
 from .match import score_job
 from .collectors.remotive import RemotiveCollector
 from .collectors.arbeitnow import ArbeitnowCollector
@@ -87,15 +87,38 @@ def build_collectors(cfg, custom_queries=None, custom_locations=None):
     return out
 
 
+def _work_mode_matches(job, work_preferences):
+    if not work_preferences or len(work_preferences) >= 3:
+        return True
+    prefs = {p.lower().strip() for p in work_preferences}
+    rt = (getattr(job, 'remote_type', '') or '').lower().strip()
+    if 'remote' in rt:
+        return 'remote' in prefs
+    if 'hybrid' in rt:
+        return 'hybrid' in prefs
+    # Treat explicit on-site or unspecified remote_type as on-site
+    return 'on-site' in prefs or 'onsite' in prefs
+
+
 def run_pipeline(
     send_digest: bool = False,
     custom_candidate: dict = None,
     custom_queries: list = None,
     custom_locations: list = None,
     freshness_hours: int = None,
-    min_match_score: int = None
+    min_match_score: int = None,
+    work_preferences: list = None,
+    progress_callback=None,
 ):
     from .emailer import send_email
+
+    def _emit(stage: str, **payload):
+        if progress_callback:
+            try:
+                progress_callback(stage, payload)
+            except Exception:
+                pass
+
     cfg = load_config()
     cand = custom_candidate if custom_candidate else load_candidate()
     db = database_path()
@@ -105,9 +128,13 @@ def run_pipeline(
     actual_freshness = freshness_hours if freshness_hours is not None else f.get('freshness_hours', 24)
     actual_min_score = min_match_score if min_match_score is not None else f.get('min_match_score', 50)
     
-    # Calculate candidate experience allowance
+    # Calculate candidate experience allowance strictly from resume / selected experience
     cand_exp = float(cand.get('experience_years', 0))
-    max_exp = max(2.0, cand_exp + 1.0)
+    if custom_candidate is not None:
+        max_exp = max_allowed_experience(cand_exp)
+    else:
+        max_exp = float(f.get('max_required_experience_years', 2))
+    allow_senior = cand_exp >= 3.0
 
     retention_days = f.get('retention_days', 3)
     purged = cleanup_old_jobs(db, days=retention_days)
@@ -126,10 +153,15 @@ def run_pipeline(
     target_roles = list(custom_queries) if custom_queries else cand.get('target_roles', [])
     locations = list(custom_locations) if custom_locations else None
 
+    _emit('source_discovery', target_roles=target_roles, locations=locations)
     collectors = build_collectors(cfg, custom_queries=target_roles, custom_locations=locations)
-    for col in collectors:
+    total_collectors = len(collectors)
+    _emit('collecting_start', total_sources=total_collectors)
+
+    for idx, col in enumerate(collectors, start=1):
         stats['sources_attempted'] += 1
         name = col.__class__.__name__
+        _emit('collecting_source', index=idx, total_sources=total_collectors, source=name, raw_jobs=len(jobs), source_counts=dict(source_counts))
         try:
             got = col.collect()
             jobs.extend(got)
@@ -140,11 +172,14 @@ def run_pipeline(
             errors.append(f'{name}: {e}')
             source_counts[name] = 'FAILED'
             log.exception('Collector failed: %s', e)
+        _emit('collecting_source_done', index=idx, total_sources=total_collectors, source=name, raw_jobs=len(jobs), source_counts=dict(source_counts), errors=list(errors))
 
     stats['raw_jobs'] = len(jobs)
+    _emit('filtering', raw_jobs=len(jobs))
 
+    matched_jobs = []
     for job in jobs:
-        if not title_allowed(job.title, cfg, custom_target_roles=target_roles):
+        if not title_allowed(job.title, cfg, custom_target_roles=target_roles, allow_senior=allow_senior):
             continue
         stats['title_passed'] += 1
 
@@ -160,7 +195,14 @@ def run_pipeline(
             continue
         stats['location_passed'] += 1
 
+        if not _work_mode_matches(job, work_preferences):
+            continue
+
         job.canonical_url = canonicalize_url(job.url)
+        matched_jobs.append(job)
+
+    _emit('matching', eligible_jobs=len(matched_jobs), raw_jobs=len(jobs))
+    for job in matched_jobs:
         m = score_job(job, cand, cfg)
         if m['score'] < actual_min_score:
             continue
@@ -172,8 +214,10 @@ def run_pipeline(
         else:
             stats['duplicates'] += 1
 
+    _emit('ranking', score_passed=stats['score_passed'], inserted=stats['inserted'], duplicates=stats['duplicates'])
     stats['source_counts'] = source_counts
-    record_collection_run(db, {k: v for k, v in stats.items() if k != 'source_counts'}, '\n'.join(errors))
+    stats['errors'] = errors
+    record_collection_run(db, {k: v for k, v in stats.items() if k not in ('source_counts', 'errors')}, '\n'.join(errors))
 
     rows = get_unemailed_jobs(db, actual_min_score)
     if send_digest and (rows or cfg['email'].get('send_when_zero_jobs', False)):

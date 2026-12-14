@@ -5,6 +5,7 @@ from typing import Optional, Union
 RELATIVE = re.compile(r"(?P<num>\d+)\s*(?P<unit>minute|minutes|min|mins|hour|hours|hr|hrs|day|days|week|weeks)\s*ago", re.I)
 EXP_RANGE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)\s*(?:years?|yrs?)", re.I)
 EXP_PLUS = re.compile(r"(\d+(?:\.\d+)?)\+?\s*(?:years?|yrs?)", re.I)
+EXP_MONTHS = re.compile(r"(\d+)\s*(?:\+|-)?\s*months?\s*(?:of)?\s*(?:experience|exp|internship)?", re.I)
 
 def _norm(v): return re.sub(r"\s+"," ",(v or "").lower().strip())
 
@@ -14,6 +15,10 @@ def extract_experience(text: str):
     if m: return float(m.group(1)),float(m.group(2))
     m=EXP_PLUS.search(text)
     if m: return float(m.group(1)),None
+    m=EXP_MONTHS.search(text)
+    if m:
+        yrs = round(float(m.group(1)) / 12.0, 2)
+        return yrs, yrs
     return None,None
 
 KNOWN_REGIONS = {
@@ -86,9 +91,9 @@ def is_fresh(v,hours,reject_unknown=False):
     if not d: return not reject_unknown
     return d>=datetime.now(timezone.utc)-timedelta(hours=hours)
 
-def title_allowed(title, cfg, custom_target_roles=None):
+def title_allowed(title, cfg, custom_target_roles=None, allow_senior=False):
     t = _norm(title)
-    if any(m in t for m in cfg['target_roles']['senior_markers']):
+    if not allow_senior and any(m in t for m in cfg['target_roles']['senior_markers']):
         return False
 
     if custom_target_roles:
@@ -109,6 +114,21 @@ def title_allowed(title, cfg, custom_target_roles=None):
     ai_tokens = ('ai', 'artificial intelligence', 'machine learning', 'ml', 'genai', 'generative ai', 'llm', 'rag', 'computer vision', 'nlp', 'data science', 'software', 'python', 'developer')
     engineer_tokens = ('engineer', 'developer', 'scientist', 'research', 'intern', 'analyst')
     return any(a in t for a in ai_tokens) and any(b in t for b in engineer_tokens)
+
+def max_allowed_experience(cand_exp_years: float) -> float:
+    """Compute maximum job required minimum-experience allowed for a candidate's experience."""
+    exp = max(0.0, float(cand_exp_years or 0.0))
+    return round(exp + 0.5, 2) if exp <= 1.0 else round(exp + 1.0, 2)
+
+def experience_matches_candidate(job_min_exp, cand_exp_years: float) -> bool:
+    """Return True if a job's required minimum experience matches the candidate's experience."""
+    if job_min_exp is None:
+        return True
+    try:
+        mn = float(job_min_exp)
+    except (TypeError, ValueError):
+        return True
+    return mn <= max_allowed_experience(cand_exp_years)
 
 def experience_allowed(job,max_years):
     mn,mx=extract_experience((job.title or '')+' '+(job.description or ''))

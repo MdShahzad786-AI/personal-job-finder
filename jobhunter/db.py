@@ -96,7 +96,16 @@ def record_collection_run(path: Path, stats: dict, errors: str = ""):
           (finished_at,sources_attempted,sources_failed,raw_jobs,eligible_jobs,inserted_jobs,duplicates_removed,errors)
           VALUES (CURRENT_TIMESTAMP,?,?,?,?,?,?,?)''',
           (stats.get('sources_attempted',0),stats.get('sources_failed',0),stats.get('raw_jobs',0),
-           stats.get('filtered',0),stats.get('inserted',0),stats.get('duplicates',0),errors))
+           stats.get('filtered',stats.get('score_passed',0)),stats.get('inserted',0),stats.get('duplicates',0),errors))
+
+def get_collection_runs(path: Path, limit: int = 20):
+    with connect(path) as c:
+        return c.execute('SELECT * FROM collection_runs ORDER BY id DESC LIMIT ?', (limit,)).fetchall()
+
+def get_source_counts(path: Path) -> dict:
+    with connect(path) as c:
+        rows = c.execute('SELECT source, COUNT(*) as cnt FROM jobs GROUP BY source ORDER BY cnt DESC').fetchall()
+        return {r['source']: r['cnt'] for r in rows}
 
 def record_email_run(path: Path, recipient: str, jobs_count: int, success: bool, error: str = ""):
     with connect(path) as c:

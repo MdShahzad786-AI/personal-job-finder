@@ -101,4 +101,14 @@ def score_job(job, candidate, cfg):
         "why_match": ". ".join(why) or "Partial profile alignment",
         "resume_suggestion": suggestion,
         "suggestion": suggestion,
+        "breakdown": {
+            "skills_pct": round(skill_score * 100),
+            "title_pct": round(title_score * 100),
+            "experience_pct": round(exp_score * 100),
+            "location_pct": round(location_score * 100),
+            "education_pct": round(education_score * 100),
+            "projects_pct": round(project_score * 100),
+            "india_eligible": eligible_india,
+            "india_reason": india_reason,
+        },
     }
