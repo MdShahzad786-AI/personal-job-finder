@@ -1,0 +1,64 @@
+name: Keep Streamlit App Awake
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"  # Every 6 hours
+  workflow_dispatch:
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check STREAMLIT_APP_URL variable
+        id: check
+        env:
+          APP_URL: ${{ vars.STREAMLIT_APP_URL }}
+        run: |
+          if [ -z "$APP_URL" ]; then
+            echo "STREAMLIT_APP_URL is not set. Add it in Repo Settings -> Secrets and variables -> Actions -> Variables."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Python
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Playwright & Chromium
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          pip install playwright
+          playwright install chromium
+
+      - name: Visit Streamlit App & Wake if Sleeping
+        if: steps.check.outputs.skip != 'true'
+        env:
+          APP_URL: ${{ vars.STREAMLIT_APP_URL }}
+        run: |
+          python - << 'EOF'
+          import os
+          from playwright.sync_api import sync_playwright
+
+          url = os.environ["APP_URL"].strip()
+          with sync_playwright() as p:
+              browser = p.chromium.launch(headless=True)
+              page = browser.new_page()
+              page.goto(url, wait_until="domcontentloaded", timeout=60000)
+              page.wait_for_timeout(8000)
+
+              # Click wake-up button if Streamlit Cloud hibernated the app
+              wake_btn = page.get_by_role("button", name="Yes, get this app back up!")
+              if wake_btn.count() > 0:
+                  print("App was sleeping; clicking wake-up button...")
+                  wake_btn.first.click()
+                  page.wait_for_timeout(20000)
+              else:
+                  print("App is awake! Title:", page.title())
+
+              browser.close()
+          EOF
