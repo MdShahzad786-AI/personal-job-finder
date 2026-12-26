@@ -1,13 +1,20 @@
 """Entry point for Personal AI Job Hunter (Streamlit SaaS Application)."""
 
+import importlib
 import streamlit as st
 
 from jobhunter.config import database_path, load_candidate, load_config
 from jobhunter.db import init_db, cleanup_old_jobs, get_source_counts
 from ui.styles import inject_design_system
 from ui.landing import render_landing_page
-from ui.workspace import render_workspace_tab
+import ui.workspace as _ws_mod
 from ui.navigation import TAB_SLUGS, register_pages
+
+if not hasattr(_ws_mod, "render_workspace_tab"):
+    _ws_mod = importlib.reload(_ws_mod)
+render_workspace_tab = getattr(_ws_mod, "render_workspace_tab", None) or (
+    lambda db, cfg, tab: _ws_mod.render_workspace(db, cfg)
+)
 
 
 def _init_session_state() -> None:
