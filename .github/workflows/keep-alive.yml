@@ -2,7 +2,7 @@ name: Keep Streamlit App Awake
 
 on:
   schedule:
-    - cron: "0 */3 * * *"  # Every 3 hours to prevent 12h hibernation
+    - cron: "0 */3 * * *"  # Every 3 hours to prevent hibernation
   workflow_dispatch:
 
 jobs:
@@ -11,34 +11,19 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Check STREAMLIT_APP_URL variable
-        id: check
-        env:
-          APP_URL: ${{ vars.STREAMLIT_APP_URL }}
-        run: |
-          if [ -z "$APP_URL" ]; then
-            echo "STREAMLIT_APP_URL is not set. Add it in Repo Settings -> Secrets and variables -> Actions -> Variables."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Setup Python
-        if: steps.check.outputs.skip != 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
       - name: Install Playwright & Chromium
-        if: steps.check.outputs.skip != 'true'
         run: |
           pip install playwright
           playwright install chromium
 
       - name: Visit Streamlit App & Wake if Sleeping
-        if: steps.check.outputs.skip != 'true'
         env:
-          APP_URL: ${{ vars.STREAMLIT_APP_URL }}
+          APP_URL: ${{ vars.STREAMLIT_APP_URL || 'https://personal-job-finder-0.streamlit.app/' }}
         run: |
           python - << 'EOF'
           import os
