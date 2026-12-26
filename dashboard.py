@@ -6,7 +6,8 @@ from jobhunter.config import database_path, load_candidate, load_config
 from jobhunter.db import init_db, cleanup_old_jobs, get_source_counts
 from ui.styles import inject_design_system
 from ui.landing import render_landing_page
-from ui.workspace import render_workspace
+from ui.workspace import render_workspace_tab
+from ui.navigation import TAB_SLUGS, register_pages
 
 
 def _init_session_state() -> None:
@@ -30,12 +31,11 @@ def _init_session_state() -> None:
 
 
 def main() -> None:
-    view = st.session_state.get("app_view", "landing")
     st.set_page_config(
         page_title="Personal AI Job Hunter",
         page_icon="🎯",
         layout="wide",
-        initial_sidebar_state="collapsed" if view == "landing" else "expanded",
+        initial_sidebar_state="auto",
     )
 
     inject_design_system()
@@ -48,11 +48,31 @@ def main() -> None:
 
     _init_session_state()
 
-    if st.session_state["app_view"] == "landing":
+    def page_landing() -> None:
+        st.session_state["app_view"] = "landing"
         source_counts = get_source_counts(db)
         render_landing_page(cfg, source_counts)
-    else:
-        render_workspace(db, cfg)
+
+    def _make_workspace_page(tab_name: str):
+        def _page() -> None:
+            st.session_state["app_view"] = "workspace"
+            st.session_state["workspace_tab"] = tab_name
+            render_workspace_tab(db, cfg, tab_name)
+        return _page
+
+    pages = {
+        "landing": st.Page(page_landing, title="Personal AI Job Hunter", url_path="", default=True),
+    }
+    for tab_name, slug in TAB_SLUGS.items():
+        pages[tab_name] = st.Page(
+            _make_workspace_page(tab_name),
+            title=f"{tab_name} — Personal AI Job Hunter",
+            url_path=slug,
+        )
+
+    register_pages(pages)
+    pg = st.navigation(list(pages.values()), position="hidden")
+    pg.run()
 
 
 if __name__ == "__main__":

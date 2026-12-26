@@ -4,6 +4,7 @@ import html
 import streamlit as st
 from ui.icons import svg_icon
 from ui.styles import render_html
+from ui.navigation import navigate_to
 
 
 SOURCE_CATALOG = [
@@ -27,8 +28,7 @@ SOURCE_CATALOG = [
 
 
 def _go_workspace(tab: str = "Find Jobs") -> None:
-    st.session_state["app_view"] = "workspace"
-    st.session_state["workspace_tab"] = tab
+    navigate_to("workspace", tab)
 
 
 def render_navbar() -> None:

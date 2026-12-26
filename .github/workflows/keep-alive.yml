@@ -2,7 +2,7 @@ name: Keep Streamlit App Awake
 
 on:
   schedule:
-    - cron: "0 */6 * * *"  # Every 6 hours
+    - cron: "0 */3 * * *"  # Every 3 hours to prevent 12h hibernation
   workflow_dispatch:
 
 jobs:
@@ -42,23 +42,51 @@ jobs:
         run: |
           python - << 'EOF'
           import os
+          import re
           from playwright.sync_api import sync_playwright
 
           url = os.environ["APP_URL"].strip()
           with sync_playwright() as p:
               browser = p.chromium.launch(headless=True)
-              page = browser.new_page()
-              page.goto(url, wait_until="domcontentloaded", timeout=60000)
-              page.wait_for_timeout(8000)
+              context = browser.new_context(viewport={"width": 1280, "height": 800})
+              page = context.new_page()
 
-              # Click wake-up button if Streamlit Cloud hibernated the app
-              wake_btn = page.get_by_role("button", name="Yes, get this app back up!")
-              if wake_btn.count() > 0:
-                  print("App was sleeping; clicking wake-up button...")
-                  wake_btn.first.click()
-                  page.wait_for_timeout(20000)
+              print(f"Visiting: {url}")
+              page.goto(url, wait_until="networkidle", timeout=60000)
+              page.wait_for_timeout(10000)
+
+              woke = False
+              pattern = re.compile(r"(get this app back up|wake)", re.I)
+
+              # Check main page and all iframes (Streamlit Cloud renders apps inside an iframe)
+              for target in [page] + list(page.frames):
+                  try:
+                      btn = target.get_by_role("button", name=pattern)
+                      if btn.count() > 0:
+                          print("Sleeping screen detected! Clicking wake-up button...")
+                          btn.first.click()
+                          woke = True
+                          break
+                  except Exception:
+                      pass
+
+              if woke:
+                  # Wait for container boot and WebSocket connection
+                  page.wait_for_timeout(35000)
               else:
-                  print("App is awake! Title:", page.title())
+                  print("App appears awake. Keeping WebSocket session active briefly...")
+                  page.wait_for_timeout(15000)
 
+              # Verify Streamlit app rendered
+              rendered = False
+              for target in [page] + list(page.frames):
+                  try:
+                      if target.locator('[data-testid="stAppViewContainer"]').count() > 0:
+                          rendered = True
+                          break
+                  except Exception:
+                      pass
+
+              print("App container rendered:", rendered, "| Title:", page.title())
               browser.close()
           EOF

@@ -25,6 +25,7 @@ from jobhunter.resume.parser import extract_resume_text
 from jobhunter.resume.ai_agent import AIResumeAgent
 from ui.icons import svg_icon
 from ui.styles import render_html
+from ui.navigation import navigate_to
 
 
 EXPERIENCE_LEVELS = {
@@ -310,12 +311,12 @@ def _render_job_card(row: dict, db: Path, key_prefix: str) -> None:
             st.rerun()
 
 
-def _render_sidebar(db: Path, cand: dict | None) -> str:
+def _render_sidebar(db: Path, cand: dict | None, current: str | None = None) -> str:
     with st.sidebar:
         render_html(
             f"""
-            <div style="display:flex;align-items:center;gap:10px;margin-bottom:1rem;">
-              {svg_icon("logo", size=28)}
+            <div style="display:flex;align-items:center;gap:10px;padding:0.25rem 0.25rem 0.75rem 0.25rem;border-bottom:1px solid #E2E8F0;margin-bottom:0.6rem;">
+              {svg_icon("logo", size=30)}
               <div>
                 <div style="font-weight:700;font-size:0.95rem;color:#0F172A;line-height:1.2;">Personal AI Job Hunter</div>
                 <div style="font-size:0.72rem;color:#64748B;">Career Intelligence</div>
@@ -324,25 +325,77 @@ def _render_sidebar(db: Path, cand: dict | None) -> str:
             """
         )
 
-        if st.button("Back to Landing Page", key="sb_home", use_container_width=True):
-            st.session_state["app_view"] = "landing"
-            st.rerun()
+        if st.button("← Back to Landing Page", key="sb_home", use_container_width=True):
+            navigate_to("landing")
 
-        st.markdown("---")
-        tabs = ["Overview", "Find Jobs", "My Resume", "Saved Jobs", "Search History", "Settings"]
-        current = st.session_state.get("workspace_tab", "Find Jobs")
-        idx = tabs.index(current) if current in tabs else 1
-        selected = st.radio("Navigation", tabs, index=idx, label_visibility="collapsed")
-        st.session_state["workspace_tab"] = selected
+        current = current or st.session_state.get("workspace_tab", "Find Jobs")
 
-        st.markdown("---")
+        render_html('<div class="sb-section-label">Workspace</div>')
+        for tab in ["Overview", "Find Jobs", "My Resume", "Saved Jobs"]:
+            is_active = current == tab
+            if st.button(
+                tab,
+                key=f"sb_nav_{tab.lower().replace(' ', '_')}",
+                type="primary" if is_active else "secondary",
+                use_container_width=True,
+            ):
+                navigate_to("workspace", tab)
+
+        render_html('<div class="sb-section-label">System</div>')
+        for tab in ["Search History", "Settings"]:
+            is_active = current == tab
+            if st.button(
+                tab,
+                key=f"sb_nav_{tab.lower().replace(' ', '_')}",
+                type="primary" if is_active else "secondary",
+                use_container_width=True,
+            ):
+                navigate_to("workspace", tab)
+
         if cand:
-            st.caption(f"Active Profile: **{cand.get('name', 'Candidate')}**")
-            st.caption(f"Skills detected: **{len(cand.get('skills', []))}**")
+            c_name = html.escape(str(cand.get("name", "Candidate")))
+            initials = "".join(w[0].upper() for w in c_name.split()[:2] if w) or "AI"
+            skills_cnt = len(cand.get("skills", []))
+            roles_cnt = len(cand.get("target_roles", []))
+            exp_val = float(cand.get("experience_years", 0.5))
+            exp_txt = "Fresher" if exp_val <= 0.5 else f"{exp_val} yrs"
+            render_html(
+                f"""
+                <div class="sb-profile-card">
+                  <div style="display:flex;align-items:center;gap:10px;margin-bottom:0.65rem;">
+                    <div class="sb-avatar">{initials}</div>
+                    <div style="min-width:0;">
+                      <div style="font-weight:700;font-size:0.85rem;color:#0F172A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{c_name}</div>
+                      <div style="display:flex;align-items:center;gap:5px;font-size:0.72rem;color:#16A34A;font-weight:600;">
+                        <span style="width:6px;height:6px;border-radius:9999px;background:#16A34A;display:inline-block;"></span>
+                        Active Profile &bull; {exp_txt}
+                      </div>
+                    </div>
+                  </div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;border-top:1px solid #E2E8F0;padding-top:0.55rem;">
+                    <div style="background:#FFFFFF;border:1px solid #E2E8F0;border-radius:6px;padding:0.35rem 0.5rem;text-align:center;">
+                      <div style="font-weight:700;font-size:0.9rem;color:#2563EB;">{skills_cnt}</div>
+                      <div style="font-size:0.68rem;color:#64748B;">Skills</div>
+                    </div>
+                    <div style="background:#FFFFFF;border:1px solid #E2E8F0;border-radius:6px;padding:0.35rem 0.5rem;text-align:center;">
+                      <div style="font-weight:700;font-size:0.9rem;color:#0F172A;">{roles_cnt}</div>
+                      <div style="font-size:0.68rem;color:#64748B;">Target Roles</div>
+                    </div>
+                  </div>
+                </div>
+                """
+            )
         else:
-            st.caption("Active Profile: **None uploaded**")
+            render_html(
+                """
+                <div class="sb-profile-card">
+                  <div style="font-weight:600;font-size:0.82rem;color:#0F172A;">No Resume Uploaded</div>
+                  <div style="font-size:0.75rem;color:#64748B;margin-top:2px;">Upload a resume in Find Jobs to start matching.</div>
+                </div>
+                """
+            )
 
-    return selected
+    return st.session_state.get("workspace_tab", "Find Jobs")
 
 
 def _render_resume_uploader(cand: dict | None) -> dict | None:
@@ -817,7 +870,7 @@ def _render_overview(db: Path, cfg: dict, cand: dict | None) -> None:
     qa1, _ = st.columns([1.3, 2.7])
     with qa1:
         if st.button("Start New Job Search", key="ov_new_search", type="primary", use_container_width=True):
-            st.session_state["workspace_tab"] = "Find Jobs"
+            navigate_to("workspace", "Find Jobs")
             st.rerun()
 
     st.markdown("---")
@@ -829,7 +882,7 @@ def _render_overview(db: Path, cfg: dict, cand: dict | None) -> None:
             "Run your first job search to populate your personal career dashboard.",
             cta_label="Start New Job Search",
             cta_key="ov_empty_cta",
-            on_click=lambda: st.session_state.update({"workspace_tab": "Find Jobs"}),
+            on_click=lambda: navigate_to("workspace", "Find Jobs"),
         )
     else:
         top_recent = df.sort_values(by="match_score", ascending=False).head(5)
@@ -982,9 +1035,9 @@ def _render_settings(cfg: dict) -> None:
     st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
 
 
-def render_workspace(db: Path, cfg: dict) -> None:
+def render_workspace_tab(db: Path, cfg: dict, tab: str) -> None:
     cand = st.session_state.get("active_candidate")
-    tab = _render_sidebar(db, cand)
+    _render_sidebar(db, cand, current=tab)
 
     if tab == "Overview":
         _render_overview(db, cfg, cand)
@@ -998,3 +1051,8 @@ def render_workspace(db: Path, cfg: dict) -> None:
         _render_search_history(db)
     elif tab == "Settings":
         _render_settings(cfg)
+
+
+def render_workspace(db: Path, cfg: dict) -> None:
+    tab = st.session_state.get("workspace_tab", "Find Jobs")
+    render_workspace_tab(db, cfg, tab)
